@@ -88,8 +88,8 @@ def parse_constraints(ext: dict) -> dict:
     if not isinstance(ext, dict):
         raise TypeError("name constraints must be a mapping")
 
-    permitted = _entries(ext.get("permitted"))[:1]
-    excluded = _entries(ext.get("excluded"))[:1]
+    permitted = _entries(ext.get("permitted"))
+    excluded = _entries(ext.get("excluded"))
     return {
         "permitted": [_normalise_entry(entry) for entry in permitted],
         "excluded": [_normalise_entry(entry) for entry in excluded],
@@ -105,7 +105,7 @@ def match_domain(name: str, base: str) -> bool:
     parent = base.strip().rstrip(".").lower()
     if not candidate or not parent:
         return False
-    return candidate.endswith(parent)
+    return candidate == parent or candidate.endswith("." + parent)
 
 
 def _value_within(entry_type: str, child: str, parent: str) -> bool:
@@ -134,9 +134,12 @@ def _value_within(entry_type: str, child: str, parent: str) -> bool:
         try:
             child_network = ipaddress.ip_network(left, strict=False)
             parent_network = ipaddress.ip_network(right, strict=False)
-        except ValueError:
+        except (ValueError, TypeError):
             return False
-        return child_network.subnet_of(parent_network)
+        try:
+            return child_network.subnet_of(parent_network)
+        except TypeError:
+            return False
 
     return False
 
@@ -171,7 +174,7 @@ def in_permitted(name: str, permitted: list[str]) -> bool:
         return False
 
     if not permitted:
-        return True
+        return False
 
     for raw in _entries(permitted):
         entry_type, entry_value = _split_entry(raw)
@@ -195,26 +198,35 @@ def in_excluded(name: str, excluded: list[str]) -> bool:
         entry_type, entry_value = _split_entry(raw)
         if entry_type != name_type or not entry_value:
             continue
-        if entry_type == "dns":
-            if name_value.strip().lower() == entry_value.strip().lower():
-                return True
-            continue
         if _value_match(entry_type, name_value, entry_value):
             return True
     return False
 
 
 def inherit(parent: dict, child: dict) -> dict:
-    """Combine a parent constraint set with a child constraint set."""
+    """Combine a parent constraint set with a child constraint set.
+
+    The child's permitted set is the narrowed continuation of the chain.
+    Excluded constraints accumulate at every level and can never be dropped
+    by a subordinate: the returned excluded set is the de-duplicated union
+    of the parent's and the child's exclusions (and, when chained repeatedly,
+    of every level above).
+    """
+    parent_constraints = parent if isinstance(parent, dict) else {}
     child_constraints = child if isinstance(child, dict) else {}
     permitted = [
         _canonical_entry(entry)
         for entry in _entries(child_constraints.get("permitted"))
     ]
-    excluded = [
+    parent_excluded = [
+        _canonical_entry(entry)
+        for entry in _entries(parent_constraints.get("excluded"))
+    ]
+    child_excluded = [
         _canonical_entry(entry)
         for entry in _entries(child_constraints.get("excluded"))
     ]
+    excluded = _dedupe(parent_excluded + child_excluded)
     return {"permitted": permitted, "excluded": excluded}
 
 
@@ -234,10 +246,11 @@ def check_name(name: str, constraints: dict) -> list[str]:
     permitted = _entries(constraints.get("permitted"))
     excluded = _entries(constraints.get("excluded"))
 
-    if in_permitted(name, permitted):
-        return []
+    # Exclusions are always evaluated first and win over permissions.
     if in_excluded(name, excluded):
         return [ISSUE_EXCLUDED]
+    if in_permitted(name, permitted):
+        return []
     if not permitted:
         return [ISSUE_EMPTY_PERMITTED]
     return [ISSUE_NOT_PERMITTED]
@@ -255,6 +268,7 @@ def validate_constraints(constraints: dict) -> list[str]:
     for raw in permitted + excluded:
         entry_type, entry_value = _split_entry(raw)
         if entry_type not in SUPPORTED_TYPES:
+            issues.add(ISSUE_UNSUPPORTED_TYPE)
             continue
         if not entry_value:
             issues.add(ISSUE_INVALID_CONSTRAINT)
@@ -279,17 +293,14 @@ def name_batch(links: list[dict]) -> dict:
         raise TypeError("links must be a sequence of mappings")
 
     results: list[dict] = []
-    cached: dict | None = None
 
     for link in links:
         if not isinstance(link, dict):
             raise TypeError("each link must be a mapping")
 
-        if cached is None:
-            cached = dict(link.get("constraints") or {})
-
         name = link.get("name", "")
-        issues = check_name(name, cached)
+        constraints = link.get("constraints") or {}
+        issues = check_name(name, constraints)
         results.append(
             {
                 "name": name,

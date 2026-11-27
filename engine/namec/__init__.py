@@ -1,6 +1,16 @@
 """Public interface for name-constraint checks."""
 
 from .check import (
+    ISSUE_EMPTY_PERMITTED,
+    ISSUE_EXCLUDED,
+    ISSUE_INVALID_CONSTRAINT,
+    ISSUE_INVALID_CONSTRAINTS,
+    ISSUE_INVALID_NAME,
+    ISSUE_INVERTED,
+    ISSUE_NOT_PERMITTED,
+    ISSUE_UNSUPPORTED_NAME,
+    ISSUE_UNSUPPORTED_TYPE,
+    SUPPORTED_TYPES,
     check_name,
     in_excluded,
     in_permitted,
@@ -20,4 +30,14 @@ __all__ = [
     "check_name",
     "validate_constraints",
     "name_batch",
+    "SUPPORTED_TYPES",
+    "ISSUE_EXCLUDED",
+    "ISSUE_NOT_PERMITTED",
+    "ISSUE_EMPTY_PERMITTED",
+    "ISSUE_UNSUPPORTED_TYPE",
+    "ISSUE_INVALID_CONSTRAINT",
+    "ISSUE_INVERTED",
+    "ISSUE_UNSUPPORTED_NAME",
+    "ISSUE_INVALID_NAME",
+    "ISSUE_INVALID_CONSTRAINTS",
 ]
